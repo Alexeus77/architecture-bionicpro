@@ -19,6 +19,7 @@ def run_sql_from_file(filename):
 # таск 1: создать таблицы
 def create_tables():
     run_sql_from_file("create_sensor_data.sql")
+    run_sql_from_file("insert_sensor_data.sql")
 
 
 with DAG(
