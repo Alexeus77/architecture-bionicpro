@@ -189,3 +189,17 @@ services:
       - "5432:5432"
     volumes:
       - ./crm/init:/docker-entrypoint-initdb.d
+
+  report-api:
+    build:
+      context: ./ReportAPI/ReportAPI
+      dockerfile: Dockerfile
+    container_name: report-api
+    restart: always
+    environment:
+      - ASPNETCORE_HTTP_PORTS=8000
+      - ClickHouse_ConnectionString=Host=clickhouse-server;Port=9000;Username=admin;Password=admin123;Database=default;
+    ports:
+      - "8000:8000"
+    depends_on:
+      - clickhouse-server
