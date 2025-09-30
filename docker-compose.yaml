@@ -1,16 +1,152 @@
-version: '3.8'
-
+x-airflow-common: &airflow-common
+  build:
+    context: ./airflow
+    dockerfile: Dockerfile
+  image: airflow:2.9.1-python3.9-clickhouse
+  environment: &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres-airflow/airflow # строка подключения к Postgres
+    AIRFLOW__CORE__FERNET_KEY: '' # ключ шифрования (FERNET), пустой → Airflow сам сгенерирует
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'true'
+    AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+    AIRFLOW__API__AUTH_BACKENDS: 'airflow.api.auth.backend.basic_auth,airflow.api.auth.backend.session'
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: 'true'
+    AIRFLOW__WEBSERVER__SECRET_KEY: 'your_airflow_webserver_sec_key'
+    AIRFLOW_INPUT_DIR: '/opt/airflow/dags'
+  volumes:
+    - ./airflow/dags:/opt/airflow/dags # монтируем папку с DAG-ами
+    - ./airflow/sql:/opt/airflow/sql # отдельная папка для SQL-шаблонов
+  user: "${AIRFLOW_UID:-50000}:0" # запускаем от указанного UID (50000 по умолчанию)
+  depends_on: &airflow-common-depends-on
+    postgres-airflow: # зависимость от Postgres
+      condition: service_healthy # ждать, пока Postgres пройдет healthcheck
+    
 services:
+  postgres-airflow:
+    image: postgres:16.0 # используем PostgreSQL 16
+    environment:
+      POSTGRES_USER: airflow # пользователь БД
+      POSTGRES_PASSWORD: airflow # пароль
+      POSTGRES_DB: airflow # имя БД
+    logging:
+      options:
+        max-size: 10m # лог-файл максимум 10 MB
+        max-file: "3" # хранить не более 3 файлов
+    healthcheck: # проверка состояния Postgres
+      test:
+        - CMD
+        - pg_isready
+        - -U
+        - airflow
+      interval: 10s # проверять каждые 10 секунд
+      retries: 12 # максимум 5 попыток
+      start_period: 60s 
+    restart: always # всегда перезапускать контейнер
+    
+  airflow-init:
+    <<: *airflow-common
+    depends_on:
+      postgres-airflow:
+        condition: service_healthy
+    command: > # инициализация БД и создание пользователя-админа
+      bash -c " airflow db migrate && airflow users create \ 
+      --username admin \ 
+      --firstname admin \ 
+      --lastname admin \ 
+      --role Admin \ 
+      --email admin@sample.ru \ 
+      --password admin"
+
+  airflow-webserver:
+    <<: *airflow-common # наследуем общую конфигурацию
+    ports:
+      - "8090:8080" # порт веб-сервера Airflow (локальный:контейнер)
+    depends_on:
+      airflow-scheduler:
+        condition: service_healthy
+    healthcheck: # проверка здоровья веб-сервера
+      test: [ "CMD-SHELL", "curl -f http://localhost:8080/health || exit 1" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    command: >
+      bash -c "
+        airflow dags unpause clickhouse_etl_init &&
+        airflow dags unpause clickhouse_sensor_init &&
+        airflow dags unpause crm_to_clickhouse_upsert &&
+        airflow webserver
+      "
+
+  airflow-scheduler:
+    <<: *airflow-common
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    command: scheduler
+    healthcheck: # проверка здоровья планировщика через airflow jobs check
+      test:
+        - CMD-SHELL
+        - airflow jobs check --job-type SchedulerJob
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+  airflow-triggerer:
+    <<: *airflow-common
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    command: bash -c "airflow triggerer" # запускаем triggerer
+    healthcheck: # проверка здоровья triggerer через airflow jobs check
+      test:
+        - CMD-SHELL
+        - airflow jobs check --job-type TriggererJob
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+
+  airflow-cli:
+    <<: *airflow-common
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    profiles:
+      - debug # сервис запускается только при профиле debug
+    command:
+      - bash
+      - -c
+      - airflow # запускаем cli Airflow (можно выполнить команды вручную внутри контейнера)
+
+  clickhouse-server:
+    image: clickhouse/clickhouse-server:latest
+    container_name: clickhouse-server
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    environment:
+      CLICKHOUSE_USER: admin
+      CLICKHOUSE_PASSWORD: admin123
+    ports:
+    - "8123:8123"   # HTTP
+    - "9000:9000"   # TCP
+    cap_add:
+      - SYS_NICE
+      - NET_ADMIN
+      - IPC_LOCK
+      - SYS_PTRACE
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --query 'SELECT 1'"]
+    
   keycloak_db:
-    image: postgres:14
+    image: postgres:16.0
     environment:
       POSTGRES_DB: keycloak_db
       POSTGRES_USER: keycloak_user
       POSTGRES_PASSWORD: keycloak_password
-    volumes:
-      - ./postgres-keycloak-data:/var/lib/postgresql/data
-    ports:
-      - "5433:5432"
+      
   keycloak:
     image: quay.io/keycloak/keycloak:21.1
     environment:
@@ -40,3 +176,30 @@ services:
       REACT_APP_KEYCLOAK_URL: http://localhost:8080
       REACT_APP_KEYCLOAK_REALM: reports-realm
       REACT_APP_KEYCLOAK_CLIENT_ID: reports-frontend
+  
+  postgres-crm:
+    image: postgres:16.0
+    container_name: postgres-crm
+    restart: always
+    environment:
+      POSTGRES_USER: crm_user
+      POSTGRES_PASSWORD: crm_pass
+      POSTGRES_DB: crm_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./crm/init:/docker-entrypoint-initdb.d
+
+  report-api:
+    build:
+      context: ./ReportAPI/ReportAPI
+      dockerfile: Dockerfile
+    container_name: report-api
+    restart: always
+    environment:
+      - ASPNETCORE_HTTP_PORTS=8000
+      - ClickHouse_ConnectionString=Host=clickhouse-server;Port=9000;Username=admin;Password=admin123;Database=default;
+    ports:
+      - "8000:8000"
+    depends_on:
+      - clickhouse-server
