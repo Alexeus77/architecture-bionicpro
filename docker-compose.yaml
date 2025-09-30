@@ -2,6 +2,7 @@ x-airflow-common: &airflow-common
   build:
     context: ./airflow
     dockerfile: Dockerfile
+  image: airflow:2.9.1-python3.9-clickhouse
   environment: &airflow-common-env
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres-airflow/airflow # строка подключения к Postgres
@@ -12,7 +13,6 @@ x-airflow-common: &airflow-common
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: 'true'
     AIRFLOW__WEBSERVER__SECRET_KEY: 'your_airflow_webserver_sec_key'
     AIRFLOW_INPUT_DIR: '/opt/airflow/dags'
-    _PIP_ADDITIONAL_REQUIREMENTS: 'clickhouse-connect'
   volumes:
     - ./airflow/dags:/opt/airflow/dags # монтируем папку с DAG-ами
     - ./airflow/sql:/opt/airflow/sql # отдельная папка для SQL-шаблонов
@@ -24,8 +24,6 @@ x-airflow-common: &airflow-common
 services:
   postgres-airflow:
     image: postgres:16.0 # используем PostgreSQL 16
-    volumes:
-      - ./db/init-db.sql:/docker-entrypoint-initdb.d/db.sql # скрипт инициализации БД
     environment:
       POSTGRES_USER: airflow # пользователь БД
       POSTGRES_PASSWORD: airflow # пароль
@@ -42,7 +40,7 @@ services:
         - airflow
       interval: 10s # проверять каждые 10 секунд
       retries: 12 # максимум 5 попыток
-      start_period: 5s # ждать 5 секунд перед первой проверкой
+      start_period: 60s 
     restart: always # всегда перезапускать контейнер
     
   airflow-init:
@@ -57,34 +55,42 @@ services:
       --lastname admin \ 
       --role Admin \ 
       --email admin@sample.ru \ 
-      --password admin "
+      --password admin"
 
   airflow-webserver:
     <<: *airflow-common # наследуем общую конфигурацию
     ports:
       - "8090:8080" # порт веб-сервера Airflow (локальный:контейнер)
     depends_on:
-      airflow-init:
-        condition: service_completed_successfully
-    command: webserver # запускаем веб-сервер Airflow
+      airflow-scheduler:
+        condition: service_healthy
     healthcheck: # проверка здоровья веб-сервера
       test: [ "CMD-SHELL", "curl -f http://localhost:8080/health || exit 1" ]
       interval: 30s
       timeout: 10s
       retries: 3
+    command: >
+      bash -c "
+        airflow dags unpause clickhouse_etl_init &&
+        airflow dags unpause clickhouse_sensor_init &&
+        airflow dags unpause crm_to_clickhouse_upsert &&
+        airflow webserver
+      "
 
   airflow-scheduler:
     <<: *airflow-common
-    command: scheduler # запускаем scheduler
     depends_on:
-      airflow-webserver:
-        condition: service_healthy
-    healthcheck: # проверка здоровья scheduler через веб-сервер
-      test: [ "CMD-SHELL", "curl -f http://localhost:8080/health || exit 1" ]
+      airflow-init:
+        condition: service_completed_successfully
+    command: scheduler
+    healthcheck: # проверка здоровья планировщика через airflow jobs check
+      test:
+        - CMD-SHELL
+        - airflow jobs check --job-type SchedulerJob
       interval: 30s
       timeout: 10s
-      retries: 3
-
+      retries: 5
+      start_period: 30s
   airflow-triggerer:
     <<: *airflow-common
     depends_on:
