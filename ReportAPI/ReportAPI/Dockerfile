@@ -3,7 +3,7 @@
 FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS base
 USER app
 WORKDIR /app
-EXPOSE 8080
+EXPOSE 8000
 
 FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
 # Install clang/zlib1g-dev dependencies for publishing to native
@@ -12,18 +12,17 @@ RUN apt-get update \
     clang zlib1g-dev
 ARG BUILD_CONFIGURATION=Release
 WORKDIR /src
-COPY ["ReportAPI/ReportAPI.csproj", "ReportAPI/"]
-RUN dotnet restore "./ReportAPI/./ReportAPI.csproj"
+COPY ["ReportAPI.csproj", "."]
+RUN dotnet restore "ReportAPI.csproj"
 COPY . .
-WORKDIR "/src/ReportAPI"
-RUN dotnet build "./ReportAPI.csproj" -c $BUILD_CONFIGURATION -o /app/build
+RUN dotnet build "ReportAPI.csproj" -c $BUILD_CONFIGURATION -o /app/build
 
 FROM build AS publish
 ARG BUILD_CONFIGURATION=Release
-RUN dotnet publish "./ReportAPI.csproj" -c $BUILD_CONFIGURATION -o /app/publish /p:UseAppHost=true
+RUN dotnet publish "ReportAPI.csproj" -c $BUILD_CONFIGURATION -o /app/publish /p:UseAppHost=true
 
-FROM mcr.microsoft.com/dotnet/runtime-deps:8.0 AS final
+FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS final
 WORKDIR /app
-EXPOSE 8080
+EXPOSE 8000
 COPY --from=publish /app/publish .
 ENTRYPOINT ["./ReportAPI"]

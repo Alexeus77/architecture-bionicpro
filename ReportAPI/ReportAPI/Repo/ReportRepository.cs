@@ -14,9 +14,7 @@ public class ReportRepository
 
     public async Task<IEnumerable<ReportData>> GetReportDataAsync(long userSub, int userSubType)
     {
-        var cs = "Host=localhost;Port=9000;User=admin;Password=admin123";
-
-        await using var conn = new ClickHouseConnection(cs);
+        await using var conn = GetConnection();
         await conn.OpenAsync();
 
         var sql = $@"

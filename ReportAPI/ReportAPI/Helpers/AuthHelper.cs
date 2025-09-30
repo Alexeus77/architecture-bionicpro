@@ -12,17 +12,20 @@ public static class AuthHelper
         sub = user.FindFirst("sub")?.Value;
         sub ??= user.FindFirst("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier")?.Value;
         subType = user.FindFirst("sub_type")?.Value;
+        
+        Console.WriteLine($"SubType: {subType}, sub: {sub}");
     }
 
     public static Task OnTokenValidated(TokenValidatedContext context, Dictionary<string, string> ssoMap)
     {
+        Console.WriteLine("OnTokenValidated: " + context.Request.Path);
         var issuer = context.Principal?.FindFirst("iss")?.Value;
         if (issuer != null && ssoMap.TryGetValue(issuer, out var subType))
         {
             var identity = (ClaimsIdentity)context.Principal!.Identity!;
             identity.AddClaim(new Claim("sub_type", subType));
         }
-
+        
         return Task.CompletedTask;
     }
 
