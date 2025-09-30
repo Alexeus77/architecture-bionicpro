@@ -15,3 +15,4 @@
 Для запуска
 docker-compose up -d
 http://localhost:3000/
+Аутентификация в KeyCloak с пользователем asidorov prothetic123
