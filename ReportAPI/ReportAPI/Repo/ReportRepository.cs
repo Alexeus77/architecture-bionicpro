@@ -1,4 +1,4 @@
-﻿using ClickHouse.Client.ADO;
+﻿using Octonica.ClickHouseClient;
 using Dapper;
 
 public class ReportRepository
@@ -14,18 +14,19 @@ public class ReportRepository
 
     public async Task<IEnumerable<ReportData>> GetReportDataAsync(long userSub, int userSubType)
     {
-        await using var connection = GetConnection();
-        await connection.OpenAsync();
+        var cs = "Host=localhost;Port=9000;User=admin;Password=admin123";
+
+        await using var conn = new ClickHouseConnection(cs);
+        await conn.OpenAsync();
 
         var sql = $@"
-            SELECT first_name, last_name, sub, sub_type, product_guid, product_name,
-            sensor_id, ts, value
+            SELECT first_name, last_name, product_name, sensor_id, ts, value
             FROM user_data ud inner join sensor_data_local s on ud.sub = s.user_sub and ud.sub_type = s.user_sub_type 
             WHERE sub = {userSub} AND sub_type = {userSubType}
             ORDER BY sub
             LIMIT 100
         ";
 
-        return await connection.QueryAsync<ReportData>(sql);
+        return await conn.QueryAsync<ReportData>(sql);
     }
 }

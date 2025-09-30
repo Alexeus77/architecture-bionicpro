@@ -1,11 +1,23 @@
 ﻿using ReportAPI.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
-using System.Text;
+using Microsoft.IdentityModel.JsonWebTokens;
 using ReportAPI.Helpers;
 using ReportAPI.Interfaces;
 
 var builder = WebApplication.CreateSlimBuilder(args);
+
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("AllowAllOrigins",
+        configurePolicy =>
+        {
+            configurePolicy
+                .AllowAnyOrigin()
+                .AllowAnyHeader()
+                .AllowAnyMethod();
+        });
+});
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
@@ -17,13 +29,25 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidateLifetime = true,
 
             ValidAudience = builder.Configuration["Jwt:Audience"]!,
-            IssuerSigningKey = new SymmetricSecurityKey(
-                Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"]!))
+            
+            ValidateIssuerSigningKey = false,
+                
+            SignatureValidator = (token, _) =>
+            {
+                var jwt = new JsonWebToken(token);
+                return jwt;
+            }
         };
-        
+
+        var ssoMap = builder.Configuration.GetSection("SSOInfo").GetChildren()
+            .ToDictionary(
+                x => x["Issuer"]!,
+                x => x["SubType"]!
+            );
+
         options.Events = new JwtBearerEvents
         {
-            OnTokenValidated = AuthHelper.OnTokenValidated,
+            OnTokenValidated = context => AuthHelper.OnTokenValidated(context, ssoMap),
             OnChallenge = AuthHelper.OnChallenge,
             OnAuthenticationFailed = AuthHelper.OnAuthenticationFailed
         };
@@ -37,6 +61,7 @@ builder.Services.AddScoped<ReportRepository>(
 
 var app = builder.Build();
 
+app.UseCors("AllowAllOrigins");
 app.UseAuthentication();
 app.UseAuthorization();
 
