@@ -30,13 +30,15 @@ CREATE TABLE user_products (
 INSERT INTO ssos (sso_name) VALUES
 ('google'),
 ('facebook'),
-('twitter');
+('twitter'),
+('keycloak');
 
 -- Заполнение тестовыми пользователями
 INSERT INTO users (first_name, last_name, sub, sub_type) VALUES
 ('Иван', 'Петров', 23345, 1),
 ('Мария', 'Иванова', 67890, 2),
-('Алексей', 'Сидоров', 12345, 1);
+('Алексей', 'Сидоров', 12345, 1),
+('Алексей', 'Сидоров', 56789, 4);
 
 -- Заполнение тестовыми продуктами
 INSERT INTO products (product_guid, product_name) VALUES
@@ -49,4 +51,5 @@ INSERT INTO user_products (user_id, product_id) VALUES
 (1, 1),
 (1, 2),
 (2, 3),
-(3, 2);
+(3, 2),
+(4, 1);
